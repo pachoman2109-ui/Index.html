@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BioMed Inventario</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f1f5f9; --card: #fff; --text: #0f172a; --muted: #64748b;
+      --primary: #0284c7; --border: #e2e8f0; --ok: #16a34a; --warn: #d97706; --danger: #dc2626;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 16px; }
+    .container { max-width: 1280px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    button { border: 1px solid var(--border); background: var(--card); color: var(--text); padding: 8px 12px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    button.danger { color: var(--danger); border-color: #fecaca; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .kpi, .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .kpi .value { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+    .toolbar input, .toolbar select { max-width: 260px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { background: #f8fafc; color: var(--muted); }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; }
+    .badge-ok { background: #dcfce7; color: var(--ok); }
+    .badge-warn { background: #fef3c7; color: var(--warn); }
+    .badge-danger { background: #fee2e2; color: var(--danger); }
+    .badge-muted { background: #e2e8f0; color: var(--muted); }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: none; align-items: center; justify-content: center; padding: 14px; z-index: 50; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--card); border-radius: 12px; width: 100%; max-width: 640px; max-height: 90vh; overflow-y: auto; padding: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 12px 0; }
+    label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>BioMed Inventario</h1>
+        <p style="color:var(--muted);font-size:0.88rem;">Equipos biomédicos por sede y calibración</p>
+      </div>
+      <div class="actions">
+        <button class="primary" type="button" onclick="abrirModalAgregar()">+ Agregar Equipo</button>
+        <button type="button" onclick="exportarExcel()">Exportar Excel</button>
+        <button type="button" onclick="document.getElementById('input-excel').click()">Importar Excel</button>
+        <input id="input-excel" type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="importarExcel(event)" />
+        <button class="danger" type="button" onclick="restaurarEjemplos()">Ejemplos</button>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi"><div style="color:var(--muted);font-size:0.82rem;">Total Equipos</div><div class="value" id="kpi-total">0</div></div>
+      <div class="kpi"><div style="color:var(--muted);font-size:0.82rem;">Requieren Calibración</div><div class="value" id="kpi-calibracion">0</div></div>
+      <div class="kpi"><div style="color:var(--muted);font-size:0.82rem;">Vencidos</div><div class="value" id="kpi-vencidos">0</div></div>
+      <div class="kpi"><div style="color:var(--muted);font-size:0.82rem;">Sedes</div><div class="value">8</div></div>
+    </section>
+
+    <section class="charts">
+      <div class="card"><canvas id="chart-sedes" height="190"></canvas></div>
+      <div class="card"><canvas id="chart-calibracion" height="190"></canvas></div>
+      <div class="card"><canvas id="chart-vigencia" height="190"></canvas></div>
+    </section>
+
+    <section class="card">
+      <div class="toolbar">
+        <input id="filtro-texto" type="search" placeholder="Buscar..." oninput="renderTodo()" />
+        <select id="filtro-sede" onchange="renderTodo()"><option value="">Todas las sedes</option></select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Nombre</th><th>Marca/Modelo</th><th>Serie</th><th>Activo Fijo</th>
+              <th>Sede</th><th>Ubicación</th><th>Calibración</th><th>Fecha Calibración</th>
+              <th>Estado</th><th>Observaciones</th><th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-equipos"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="modal-equipo">
+    <div class="modal">
+      <h2 id="modal-titulo">Agregar Equipo</h2>
+      <form id="form-equipo" onsubmit="guardarEquipo(event)">
+        <input type="hidden" id="campo-id" />
+        <div class="grid-2">
+          <div><label>Nombre *</label><input id="campo-nombre" required /></div>
+          <div><label>Marca *</label><input id="campo-marca" required /></div>
+          <div><label>Modelo *</label><input id="campo-modelo" required /></div>
+          <div><label>Serie *</label><input id="campo-serie" required /></div>
+          <div><label>Activo fijo *</label><input id="campo-activo-fijo" required /></div>
+          <div><label>Sede *</label><select id="campo-sede" required></select></div>
+          <div><label>Ubicación *</label><input id="campo-ubicacion" required /></div>
+          <div>
+            <label>Calibración *</label>
+            <select id="campo-aplica-calibracion" required>
+              <option value="Sí">Sí</option>
+              <option value="No">No</option>
+            </select>
+          </div>
+          <div><label>Fecha de calibración</label><input id="campo-fecha-calibracion" type="date" /></div>
+        </div>
+        <div><label>Observaciones</label><textarea id="campo-observaciones" rows="2"></textarea></div>
+        <div class="modal-footer">
+          <button type="button" onclick="cerrarModal()">Cancelar</button>
+          <button class="primary" type="submit">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const SEDES = ["PRINCIPAL","MURILLO","NORTE","CARNAVAL","ALKARAWI","CALLE 30","TOMA DE MUESTRA","RENATO"];
+    const STORAGE_KEY = "biomed_inventario_es_v3";
+    let equipos = [], chartSedes = null, chartCal = null, chartVigencia = null;
+
+    function uid() {
+      return "eq-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+    }
+
+    function ejemplos() {
+      return [
+        { id: uid(), nombre: "Monitor Signos Vitales", marca: "Mindray", modelo: "uMEC12", serie: "SN-9001", activoFijo: "AF-101", sede: "PRINCIPAL", ubicacion: "UCI", calibracion: "Sí", fechaCalibracion: "2026-12-30", observaciones: "" },
+        { id: uid(), nombre: "Bomba Infusión", marca: "B. Braun", modelo: "Infusomat", serie: "SN-9002", activoFijo: "AF-102", sede: "MURILLO", ubicacion: "Urgencias", calibracion: "Sí", fechaCalibracion: "2026-10-02", observaciones: "" },
+        { id: uid(), nombre: "Tensiómetro Pediátrico", marca: "Welch Allyn", modelo: "Tycos", serie: "SN-9003", activoFijo: "AF-103", sede: "NORTE", ubicacion: "Consulta", calibracion: "No", fechaCalibracion: "", observaciones: "" }
+      ];
+    }
+
+    function normFecha(v) {
+      if (!v) return "";
+      if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
+      const s = String(v).trim();
+      const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (iso) return iso[0];
+      const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (dmy) return `${dmy[3]}-${dmy[2].padStart(2,"0")}-${dmy[1].padStart(2,"0")}`;
+      if (/^\d+(\.\d+)?$/.test(s)) {
+        const serial = Number(s);
+        if (serial > 20000 && serial < 80000) {
+          const utcMs = Date.UTC(1899, 11, 30) + serial * 86400000;
+          return new Date(utcMs).toISOString().slice(0, 10);
+        }
+      }
+      return s;
+    }
+
+    function fechaHoyLocal() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function estadoCalibracion(item) {
+      if (item.calibracion !== "Sí") return "no_aplica";
+      const fecha = normFecha(item.fechaCalibracion || "");
+      if (!fecha || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return "sin_fecha";
+      return fecha < fechaHoyLocal() ? "vencido" : "al_dia";
+    }
+
+    function etiquetaEstado(estado) {
+      if (estado === "al_dia") return { texto: "Al día", clase: "badge-ok" };
+      if (estado === "vencido") return { texto: "Vencido", clase: "badge-danger" };
+      if (estado === "sin_fecha") return { texto: "Sin fecha", clase: "badge-warn" };
+      return { texto: "No aplica", clase: "badge-muted" };
+    }
+
+    function cargar() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        equipos = raw ? JSON.parse(raw) : ejemplos();
+      } catch { equipos = ejemplos(); }
+      if (!Array.isArray(equipos)) equipos = ejemplos();
+      equipos = equipos.map(item => ({
+        ...item,
+        id: item.id || uid(),
+        fechaCalibracion: normFecha(item.fechaCalibracion || "")
+      }));
+    }
+
+    function guardarLocal() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(equipos)); } catch {}
+    }
+
+    function poblarSedes() {
+      const f = document.getElementById("filtro-sede");
+      const c = document.getElementById("campo-sede");
+      f.length = 1; c.length = 0;
+      SEDES.forEach(s => { f.add(new Option(s, s)); c.add(new Option(s, s)); });
+    }
+
+    function abrirModalAgregar() {
+      document.getElementById("modal-titulo").textContent = "Agregar Equipo";
+      document.getElementById("form-equipo").reset();
+      document.getElementById("campo-id").value = "";
+      document.getElementById("campo-aplica-calibracion").value = "Sí";
+      document.getElementById("modal-equipo").classList.add("open");
+    }
+
+    function abrirModalEditar(id) {
+      const e = equipos.find(x => x.id === id);
+      if (!e) return;
+      document.getElementById("modal-titulo").textContent = "Editar Equipo";
+      document.getElementById("campo-id").value = e.id;
+      document.getElementById("campo-nombre").value = e.nombre || "";
+      document.getElementById("campo-marca").value = e.marca || "";
+      document.getElementById("campo-modelo").value = e.modelo || "";
+      document.getElementById("campo-serie").value = e.serie || "";
+      document.getElementById("campo-activo-fijo").value = e.activoFijo || "";
+      document.getElementById("campo-sede").value = SEDES.includes(e.sede) ? e.sede : SEDES[0];
+      document.getElementById("campo-ubicacion").value = e.ubicacion || "";
+      document.getElementById("campo-aplica-calibracion").value = e.calibracion === "Sí" ? "Sí" : "No";
+      document.getElementById("campo-fecha-calibracion").value = normFecha(e.fechaCalibracion || "");
+      document.getElementById("campo-observaciones").value = e.observaciones || "";
+      document.getElementById("modal-equipo").classList.add("open");
+    }
+
+    function cerrarModal() {
+      document.getElementById("modal-equipo").classList.remove("open");
+    }
+
+    function guardarEquipo(ev) {
+      ev.preventDefault();
+      const id = document.getElementById("campo-id").value;
+      const reg = {
+        id: id || uid(),
+        nombre: document.getElementById("campo-nombre").value.trim(),
+        marca: document.getElementById("campo-marca").value.trim(),
+        modelo: document.getElementById("campo-modelo").value.trim(),
+        serie: document.getElementById("campo-serie").value.trim(),
+        activoFijo: document.getElementById("campo-activo-fijo").value.trim(),
+        sede: document.getElementById("campo-sede").value,
+        ubicacion: document.getElementById("campo-ubicacion").value.trim(),
+        calibracion: document.getElementById("campo-aplica-calibracion").value,
+        fechaCalibracion: normFecha(document.getElementById("campo-fecha-calibracion").value),
+        observaciones: document.getElementById("campo-observaciones").value.trim()
+      };
+      equipos = id ? equipos.map(x => x.id === id ? reg : x) : [reg, ...equipos];
+      guardarLocal(); cerrarModal(); renderTodo();
+    }
+
+    function eliminarEquipo(id) {
+      if (!confirm("¿Eliminar equipo?")) return;
+      equipos = equipos.filter(x => x.id !== id);
+      guardarLocal(); renderTodo();
+    }
+
+    function restaurarEjemplos() {
+      if (!confirm("¿Restaurar ejemplos?")) return;
+      equipos = ejemplos(); guardarLocal(); renderTodo();
+    }
+
+    function esc(s) {
+      return String(s || "").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+    }
+
+    function renderTodo() {
+      const q = document.getElementById("filtro-texto").value.trim().toLowerCase();
+      const sede = document.getElementById("filtro-sede").value;
+      const lista = equipos.filter(e =>
+        (!sede || e.sede === sede) &&
+        (!q || [e.nombre,e.marca,e.modelo,e.serie,e.activoFijo,e.ubicacion,e.fechaCalibracion].some(v => (v||"").toLowerCase().includes(q)))
+      );
+
+      const alDia = equipos.filter(e => estadoCalibracion(e) === "al_dia").length;
+      const vencidos = equipos.filter(e => estadoCalibracion(e) === "vencido").length;
+      const sinFecha = equipos.filter(e => estadoCalibracion(e) === "sin_fecha").length;
+      const noAplica = equipos.filter(e => estadoCalibracion(e) === "no_aplica").length;
+
+      document.getElementById("kpi-total").textContent = equipos.length;
+      document.getElementById("kpi-calibracion").textContent = equipos.filter(e => e.calibracion === "Sí").length;
+      document.getElementById("kpi-vencidos").textContent = vencidos;
+
+      document.getElementById("tabla-equipos").innerHTML = lista.length ? lista.map(e => {
+        const estado = etiquetaEstado(estadoCalibracion(e));
+        return `
+          <tr>
+            <td><strong>${esc(e.nombre)}</strong></td>
+            <td>${esc(e.marca)} / ${esc(e.modelo)}</td>
+            <td>${esc(e.serie)}</td>
+            <td>${esc(e.activoFijo)}</td>
+            <td>${esc(e.sede)}</td>
+            <td>${esc(e.ubicacion)}</td>
+            <td><span class="badge ${e.calibracion==="Sí"?"badge-warn":"badge-ok"}">${esc(e.calibracion)}</span></td>
+            <td>${esc(e.fechaCalibracion || "—")}</td>
+            <td><span class="badge ${estado.clase}">${estado.texto}</span></td>
+            <td>${esc(e.observaciones)}</td>
+            <td style="white-space:nowrap;">
+              <button type="button" onclick="abrirModalEditar('${e.id}')">Editar</button>
+              <button class="danger" type="button" onclick="eliminarEquipo('${e.id}')">Borrar</button>
+            </td>
+          </tr>
+        `;
+      }).join("") : '<tr><td colspan="11" style="text-align:center;color:var(--muted);">Sin resultados</td></tr>';
+
+      if (typeof Chart !== "undefined") {
+        if (chartSedes) chartSedes.destroy();
+        chartSedes = new Chart(document.getElementById("chart-sedes"), {
+          type: "bar",
+          data: { labels: SEDES, datasets: [{ label: "Equipos", data: SEDES.map(s => equipos.filter(e => e.sede === s).length), backgroundColor: "#0284c7" }] },
+          options: { plugins: { legend: { display: false } } }
+        });
+
+        const si = equipos.filter(e => e.calibracion === "Sí").length;
+        if (chartCal) chartCal.destroy();
+        chartCal = new Chart(document.getElementById("chart-calibracion"), {
+          type: "doughnut",
+          data: { labels: ["Requiere calibración","No aplica"], datasets: [{ data: [si, equipos.length - si], backgroundColor: ["#d97706","#16a34a"] }] }
+        });
+
+        if (chartVigencia) chartVigencia.destroy();
+        chartVigencia = new Chart(document.getElementById("chart-vigencia"), {
+          type: "bar",
+          data: {
+            labels: ["Al día", "Vencidos", "Sin fecha", "No aplica"],
+            datasets: [{
+              label: "Vigencia calibración",
+              data: [alDia, vencidos, sinFecha, noAplica],
+              backgroundColor: ["#16a34a", "#dc2626", "#f59e0b", "#64748b"]
+            }]
+          },
+          options: { plugins: { legend: { display: false } } }
+        });
+      }
+    }
+
+    function exportarExcel() {
+      if (typeof XLSX === "undefined") return alert("Sin conexión para XLSX.");
+      const ws = XLSX.utils.json_to_sheet(equipos.map(e => ({
+        Nombre: e.nombre, Marca: e.marca, Modelo: e.modelo, Serie: e.serie,
+        "Activo Fijo": e.activoFijo, Sede: e.sede, Ubicación: e.ubicacion,
+        Calibración: e.calibracion, "Fecha Calibración": e.fechaCalibracion || "",
+        Estado: etiquetaEstado(estadoCalibracion(e)).texto, Observaciones: e.observaciones || ""
+      })));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Inventario");
+      XLSX.writeFile(wb, "inventario_biomedico.xlsx");
+    }
+
+    function importarExcel(ev) {
+      if (typeof XLSX === "undefined") return alert("Sin conexión para XLSX.");
+      const f = ev.target.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = e => {
+        try {
+          const wb = XLSX.read(new Uint8Array(e.target.result), { type: "array", cellDates: true });
+          const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+          const nuevos = filas.map(x => {
+            const sedeRaw = String(x.Sede || x.sede || "").trim().toUpperCase();
+            const cal = String(x.Calibración || x.Calibracion || x.calibracion || "").trim().toLowerCase();
+            return {
+              id: uid(),
+              nombre: String(x.Nombre || x.nombre || "Sin nombre").trim(),
+              marca: String(x.Marca || x.marca || "").trim(),
+              modelo: String(x.Modelo || x.modelo || "").trim(),
+              serie: String(x.Serie || x.serie || "").trim(),
+              activoFijo: String(x["Activo Fijo"] || x.activoFijo || "").trim(),
+              sede: SEDES.includes(sedeRaw) ? sedeRaw : SEDES[0],
+              ubicacion: String(x.Ubicación || x.Ubicacion || x.ubicacion || "").trim(),
+              calibracion: ["sí","si","s","yes","true","1"].includes(cal) ? "Sí" : "No",
+              fechaCalibracion: normFecha(x["Fecha Calibración"] ?? x["Fecha de Calibración"] ?? x.fechaCalibracion ?? ""),
+              observaciones: String(x.Observaciones || x.observaciones || "").trim()
+            };
+          });
+          if (!nuevos.length || !confirm(`¿Importar ${nuevos.length} equipos?`)) return;
+          equipos = [...nuevos, ...equipos];
+          guardarLocal(); renderTodo();
+        } catch { alert("Archivo inválido."); }
+        finally { ev.target.value = ""; }
+      };
+      r.readAsArrayBuffer(f);
+    }
+
+    poblarSedes(); cargar(); renderTodo();
+  </script>
+</body>
+</html>
